@@ -1,67 +1,67 @@
-# OpenRGB → Tuya Smart (ponte E1.31)
+# OpenRGB → Tuya Smart (E1.31 bridge)
 
-Questo ponte collega a [OpenRGB](https://openrgb.org) le luci Tuya / Smart Life della rete locale, come plafoniere, strisce LED e tappetini ARGB, senza passare dal cloud.
+This bridge connects Tuya / Smart Life lights on your local network, such as ceiling lamps, LED strips and ARGB mouse pads, to [OpenRGB](https://openrgb.org), without going through the cloud.
 
-OpenRGB invia i colori a un dispositivo **E1.31 (sACN)** sull'indirizzo `127.0.0.1`. Lo script `tuya_openrgb_bridge.py` li riceve e li inoltra alle luci Tuya in LAN tramite [tinytuya](https://github.com/jasonacox/tinytuya).
+OpenRGB sends colours to an **E1.31 (sACN)** device at `127.0.0.1`. The `tuya_openrgb_bridge.py` script receives them and forwards them to the Tuya lights on the LAN using [tinytuya](https://github.com/jasonacox/tinytuya).
 
 ```
-OpenRGB ──E1.31/sACN (UDP 5568)──▶ tuya_openrgb_bridge.py ──tinytuya (LAN)──▶ luce Tuya
-           universo 1, 2, 3...        un thread per dispositivo
+OpenRGB ──E1.31/sACN (UDP 5568)──▶ tuya_openrgb_bridge.py ──tinytuya (LAN)──▶ Tuya light
+           universe 1, 2, 3...        one thread per device
 ```
 
-Ogni luce Tuya ascolta su un **universo E1.31** diverso. Le lampade a colore singolo ricevono un solo colore. Le strisce o i pad ARGB che supportano il DP 61 (`paint_colour_data`) possono ricevere fino a 10 zone di colore.
+Each Tuya light listens on its own **E1.31 universe**. Single-colour lamps take one colour. ARGB strips and pads that support DP 61 (`paint_colour_data`) can take up to 10 colour zones.
 
-Testato su Windows 11 con OpenRGB 1.1 e Python 3.13 (Microsoft Store).
+Tested on Windows 11 with OpenRGB 1.1 and Python 3.13 (Microsoft Store).
 
-## File
+## Files
 
-| File | A cosa serve |
+| File | Purpose |
 |---|---|
-| `tuya_openrgb_bridge.py` | Il ponte E1.31 → Tuya |
-| `bridge_devices.json` | Indica quali luci pilotare e su quale universo |
-| `installa_avvio_automatico.ps1` | Avvia il ponte in automatico all'accesso a Windows, senza finestra |
-| `ascolta_paint.py` | Strumento di analisi: mostra i DP che cambiano su una luce, utile per capire i formati raw |
-| `requirements.txt` | Dipendenze Python |
+| `tuya_openrgb_bridge.py` | The E1.31 → Tuya bridge |
+| `bridge_devices.json` | Which lights to drive and on which universe |
+| `install_autostart.ps1` | Starts the bridge automatically at Windows logon, without a window |
+| `listen_paint.py` | Analysis tool: prints the DPs that change on a light, useful to work out raw formats |
+| `requirements.txt` | Python dependencies |
 
-> **Attenzione:** `devices.json`, creato da `tinytuya wizard`, contiene la **local key** di ogni dispositivo. `tinytuya.json` contiene le credenziali dell'API cloud. Nessuno dei due va pubblicato: il `.gitignore` li esclude. Conviene tenerli fuori da cartelle sincronizzate come OneDrive, per esempio in `%USERPROFILE%\devices.json`.
+> **Warning:** `devices.json`, created by `tinytuya wizard`, contains the **local key** of every device. `tinytuya.json` contains your cloud API credentials. Neither file should be published, and `.gitignore` excludes both. Keep them out of synced folders such as OneDrive, for example in `%USERPROFILE%\devices.json`.
 
 ---
 
-## 1. Installare le dipendenze
+## 1. Install the dependencies
 
-Serve Python 3.10 o successivo. Va bene anche la versione del Microsoft Store, che mette `python` e `pythonw` nel PATH.
+You need Python 3.10 or later. The Microsoft Store version works too, and puts `python` and `pythonw` on the PATH.
 
 ```powershell
 python -m pip install -r requirements.txt
 ```
 
-## 2. Ottenere ID, IP e local key delle luci
+## 2. Get the ID, IP and local key of your lights
 
-I dispositivi Tuya cifrano il traffico in LAN con una *local key*, che si ottiene una sola volta dalla piattaforma cloud Tuya.
+Tuya devices encrypt LAN traffic with a *local key*, which you get once from the Tuya cloud platform.
 
-1. Registra le luci nell'app **Smart Life** (o **Tuya Smart**).
-2. Crea un account su <https://platform.tuya.com>, poi un **Cloud Project** con data center uguale alla regione dell'app (per l'Europa: *Central Europe Data Center*).
-3. Nel progetto, apri *Devices → Link App Account* e collega l'account Smart Life con il QR code.
-4. Copia **Access ID** e **Access Secret** del progetto.
-5. Lancia il wizard dalla cartella in cui vuoi salvare `devices.json`, per esempio la cartella utente:
+1. Add the lights in the **Smart Life** (or **Tuya Smart**) app.
+2. Create an account on <https://platform.tuya.com>, then a **Cloud Project** whose data center matches the app's region (for Europe: *Central Europe Data Center*).
+3. In the project, open *Devices → Link App Account* and link your Smart Life account with the QR code.
+4. Copy the project's **Access ID** and **Access Secret**.
+5. Run the wizard from the folder where you want `devices.json` saved, for example your user folder:
 
    ```powershell
    cd $env:USERPROFILE
    python -m tinytuya wizard
    ```
 
-   Inserisci Access ID e Secret, e scegli la regione (`eu`). Alla fine rispondi **Y** alla domanda sulla scansione della rete locale, così vengono salvati anche gli **IP**.
-6. Se in seguito l'IP di una luce cambia, oppure il ponte segnala `senza IP`, ripeti la scansione:
+   Enter the Access ID and Secret, and pick the region (`eu`). At the end, answer **Y** when asked to scan the local network, so the **IP addresses** are saved too.
+6. If a light's IP changes later, or the bridge reports `has no IP`, scan again:
 
    ```powershell
    python -m tinytuya scan
    ```
 
-   Per evitare il problema, assegna un IP fisso alle luci dal router.
+   To avoid this, give the lights a fixed IP in your router.
 
-## 3. Configurare `bridge_devices.json`
+## 3. Configure `bridge_devices.json`
 
-Ogni voce collega una luce, cercata per nome come compare in `devices.json`, a un universo E1.31:
+Each entry maps a light, looked up by its name in `devices.json`, to an E1.31 universe:
 
 ```json
 [
@@ -71,65 +71,65 @@ Ogni voce collega una luce, cercata per nome come compare in `devices.json`, a u
 ]
 ```
 
-| Campo | Obbligatorio | Significato |
+| Field | Required | Meaning |
 |---|---|---|
-| `name` | sì | Nome esatto del dispositivo in `devices.json` |
-| `universe` | sì | Universo E1.31 su cui il ponte ascolta per questa luce |
-| `channel` | no (1) | Primo canale DMX del colore |
-| `zones` | no (1) | Numero di colori (massimo 10), solo per i dispositivi con DP 61 |
-| `segments` | no (20) | Numero di segmenti fisici della striscia o del pad, cioè l'header del DP 61 |
-| `reverse` | no (false) | Inverte l'ordine delle zone |
+| `name` | yes | Exact device name in `devices.json` |
+| `universe` | yes | E1.31 universe the bridge listens on for this light |
+| `channel` | no (1) | First DMX channel of the colour |
+| `zones` | no (1) | Number of colours (max 10), only for devices with DP 61 |
+| `segments` | no (20) | Number of physical segments of the strip or pad, i.e. the DP 61 header |
+| `reverse` | no (false) | Reverses the zone order |
 
-Se `bridge_devices.json` manca, il ponte usa il primo dispositivo di `devices.json` sull'universo 1.
+If `bridge_devices.json` is missing, the bridge uses the first device in `devices.json` on universe 1.
 
-## 4. Aggiungere le luci in OpenRGB
+## 4. Add the lights in OpenRGB
 
-In OpenRGB apri **Settings → E1.31 Devices** e aggiungi un dispositivo per ogni voce di `bridge_devices.json`:
+In OpenRGB, open **Settings → E1.31 Devices** and add one device for each entry in `bridge_devices.json`:
 
-| Impostazione OpenRGB | Valore |
+| OpenRGB setting | Value |
 |---|---|
-| Name | quello che vuoi, per esempio il nome della luce |
+| Name | anything, for example the light's name |
 | IP | `127.0.0.1` |
-| Start Universe | lo stesso `universe` di `bridge_devices.json` |
-| Start Channel | `1`, oppure il `channel` impostato |
-| Number of LEDs | `1` per le lampade, oppure il valore di `zones` (per esempio `10`) |
-| Type | `Single` con 1 LED, `Linear` con più zone |
+| Start Universe | the same `universe` as in `bridge_devices.json` |
+| Start Channel | `1`, or the `channel` you set |
+| Number of LEDs | `1` for lamps, or the `zones` value (for example `10`) |
+| Type | `Single` with 1 LED, `Linear` with multiple zones |
 | RGB Order | `RGB` |
 
-Salva, poi fai **Rescan Devices**. Le luci compaiono nell'elenco dei dispositivi di OpenRGB e si comandano come le altre periferiche, con profili ed effetti.
+Save, then click **Rescan Devices**. The lights show up in OpenRGB's device list and can be controlled like any other device, with profiles and effects.
 
-## 5. Avviare il ponte
+## 5. Run the bridge
 
-Avvio di prova, con l'output nel terminale:
+Test run, with output in the terminal:
 
 ```powershell
 python tuya_openrgb_bridge.py --devices "$env:USERPROFILE\devices.json"
 ```
 
-All'avvio il ponte stampa, per ogni luce, IP, versione del protocollo, universo e stato. Poi scrive `In ascolto E1.31.`
+At startup the bridge prints, for each light, its IP, protocol version, universe and status. Then it prints `Listening for E1.31.`
 
-Opzioni utili:
+Useful options:
 
-| Opzione | Default | Descrizione |
+| Option | Default | Description |
 |---|---|---|
-| `--devices` | `devices.json` | Percorso del file creato dal wizard |
-| `--config` | `bridge_devices.json` accanto allo script | Elenco delle luci e degli universi |
-| `--rate` | `5` | Aggiornamenti massimi al secondo per luce. Le luci Tuya non reggono frequenze alte |
-| `--threshold` | `3` | Variazione RGB minima perché il ponte invii un nuovo colore |
-| `--off-when-black` | spento | Spegne la luce quando OpenRGB manda il nero |
+| `--devices` | `devices.json` | Path of the file created by the wizard |
+| `--config` | `bridge_devices.json` next to the script | List of lights and universes |
+| `--rate` | `5` | Maximum updates per second per light. Tuya lights can't handle high rates |
+| `--threshold` | `3` | Minimum RGB change before the bridge sends a new colour |
+| `--off-when-black` | off | Turns the light off when OpenRGB sends black |
 
-## 6. Avvio automatico all'accesso
+## 6. Start automatically at logon
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\installa_avvio_automatico.ps1
+powershell -ExecutionPolicy Bypass -File .\install_autostart.ps1
 ```
 
-Lo script crea il collegamento `Tuya OpenRGB bridge.lnk` nella cartella *Esecuzione automatica* dell'utente. Il collegamento lancia `pythonw.exe` (senza finestra) con `--devices %USERPROFILE%\devices.json`. Se il ponte non è già in esecuzione, lo avvia subito.
+The script creates a `Tuya OpenRGB bridge.lnk` shortcut in the user's *Startup* folder. The shortcut runs `pythonw.exe` (no window) with `--devices %USERPROFILE%\devices.json`. If the bridge isn't already running, it starts it right away.
 
-- Per un percorso diverso di `devices.json`: `-DevicesJson C:\percorso\devices.json`
-- Per rimuovere l'avvio automatico: `... -File .\installa_avvio_automatico.ps1 -Rimuovi`
+- For a different `devices.json` path: `-DevicesJson C:\path\to\devices.json`
+- To remove the autostart: `... -File .\install_autostart.ps1 -Remove`
 
-Per controllare che il ponte sia in esecuzione:
+To check that the bridge is running:
 
 ```powershell
 Get-CimInstance Win32_Process -Filter "Name LIKE 'python%'" | Where-Object CommandLine -like '*tuya_openrgb_bridge*' | Select ProcessId, CommandLine
@@ -137,53 +137,53 @@ Get-CimInstance Win32_Process -Filter "Name LIKE 'python%'" | Where-Object Comma
 
 ---
 
-## Dettagli tecnici
+## Technical details
 
-### Lampade a colore singolo
+### Single-colour lamps
 
-Il ponte usa `BulbDevice.set_colour()` di tinytuya. Il colore passa in modalità `colour` (HSV) e viene inviato in modalità *nowait* sulla stessa connessione persistente. Il nero diventa `(1,1,1)`, perché Tuya non accetta V=0 in modalità colore. In alternativa si può usare `--off-when-black`.
+The bridge uses tinytuya's `BulbDevice.set_colour()`. The colour is sent in `colour` (HSV) mode, in *nowait* mode over the same persistent connection. Black becomes `(1,1,1)`, because Tuya doesn't accept V=0 in colour mode. Alternatively, use `--off-when-black`.
 
-### Strisce e pad ARGB: DP 61 `paint_colour_data`
+### ARGB strips and pads: DP 61 `paint_colour_data`
 
-Per le zone multiple il ponte scrive il DP 61 in modalità *combinazione*. Il payload, codificato in base64, è fatto così:
+For multiple zones the bridge writes DP 61 in *combination* mode. The payload, base64-encoded, looks like this:
 
 ```
-00 03 00 <segmenti> 00   H1 S1 V1   H2 S2 V2   ...   (fino a 10 colori)
-│  │  │   │          │   └─ ogni colore: 3 × uint16 big-endian (H 0-360, S 0-1000, V 0-1000)
-│  │  │   │          └─ 0 = distribuzione uniforme
-│  │  │   └─ numero di segmenti fisici del dispositivo
-│  │  └─ effetto 0 (statico)
-│  └─ modo 3 = combinazione
-└─ versione 0
+00 03 00 <segments> 00   H1 S1 V1   H2 S2 V2   ...   (up to 10 colours)
+│  │  │   │          │   └─ each colour: 3 × big-endian uint16 (H 0-360, S 0-1000, V 0-1000)
+│  │  │   │          └─ 0 = uniform distribution
+│  │  │   └─ number of physical segments of the device
+│  │  └─ effect 0 (static)
+│  └─ mode 3 = combination
+└─ version 0
 ```
 
-I colori vengono distribuiti a fasce lungo il dispositivo. Sui prodotti Battletron provati, 11 colori o più vengono rifiutati, per questo il limite è `MAX_ZONES = 10`.
+The colours are spread in bands along the device. On the Battletron products tested, 11 or more colours are rejected, which is why the limit is `MAX_ZONES = 10`.
 
-Il formato è stato ricavato con `ascolta_paint.py`: si dipingono i LED dall'app Smart Life e si leggono i byte del DP 61.
+The format was worked out with `listen_paint.py`: paint the LEDs from the Smart Life app and read the DP 61 bytes.
 
 ```powershell
-python ascolta_paint.py "Battletron Smart desk light Strip" --devices "$env:USERPROFILE\devices.json"
+python listen_paint.py "Battletron Smart desk light Strip" --devices "$env:USERPROFILE\devices.json"
 ```
 
 ---
 
-## Risoluzione problemi
+## Troubleshooting
 
-### Il ponte non trova la luce, o segnala `senza IP`
-- Controlla che `name` in `bridge_devices.json` sia identico a quello in `devices.json`.
-- Rilancia `python -m tinytuya scan` per aggiornare gli IP.
-- L'app Smart Life aperta sul telefono può occupare la connessione locale: chiudila.
+### The bridge can't find a light, or reports `has no IP`
+- Check that `name` in `bridge_devices.json` is identical to the one in `devices.json`.
+- Run `python -m tinytuya scan` again to refresh the IP addresses.
+- The Smart Life app open on your phone can hold the local connection: close it.
 
-### OpenRGB invia, ma la luce non cambia
-- L'universo in OpenRGB deve coincidere con quello di `bridge_devices.json`, e l'IP deve essere `127.0.0.1`.
-- Il firewall di Windows deve permettere a Python di ricevere UDP sulla porta 5568.
-- Deve esserci una sola istanza del ponte (vedi il comando di controllo sopra).
+### OpenRGB is sending, but the light doesn't change
+- The universe in OpenRGB must match the one in `bridge_devices.json`, and the IP must be `127.0.0.1`.
+- Windows Firewall must allow Python to receive UDP on port 5568.
+- Only one instance of the bridge should be running (see the check command above).
 
-### Dopo l'aggiornamento a OpenRGB 1.x non vengono più rilevate le RAM RGB (o la scheda madre o la GPU)
+### After upgrading to OpenRGB 1.x, RGB RAM (or motherboard or GPU) is no longer detected
 
-Questo problema non dipende dal ponte, ma è capitato sullo stesso PC dopo il passaggio da OpenRGB 1.0rc2 a 1.1. Le due DDR4 **T-Force RGB** (controller ENE, detector `ENE SMBus DRAM` / `T-Force Xtreem DDR4 DRAM`), montate insieme a due DDR4 senza RGB su una MSI PRO Z690-P DDR4, non comparivano più.
+This problem isn't caused by the bridge, but it happened on the same PC after moving from OpenRGB 1.0rc2 to 1.1. Two **T-Force RGB** DDR4 sticks (ENE controller, detectors `ENE SMBus DRAM` / `T-Force Xtreem DDR4 DRAM`), installed alongside two non-RGB DDR4 sticks on an MSI PRO Z690-P DDR4, stopped showing up.
 
-**Sintomo.** Nei log del servizio OpenRGB, in `C:\Program Files\OpenRGB\service_config\logs\` (quando OpenRGB gira come servizio) oppure in `%APPDATA%\OpenRGB\logs\`, c'era:
+**Symptom.** The OpenRGB service logs, in `C:\Program Files\OpenRGB\service_config\logs\` (when OpenRGB runs as a service) or in `%APPDATA%\OpenRGB\logs\`, contained:
 
 ```
 Start PawnIO: SmbusI801.bin
@@ -192,40 +192,40 @@ Could not open PawnIO, PawnIO initialization aborted
 One or more I2C/SMBus interfaces failed to initialize.
 ```
 
-Nessuna interfaccia SMBus Intel veniva registrata, quindi la fase *Detecting I2C DRAM modules* finiva senza trovare nulla.
+No Intel SMBus interface was registered, so the *Detecting I2C DRAM modules* step found nothing.
 
-**Cause.**
-1. **Il driver PawnIO non era installato.** Su Windows, OpenRGB 1.x usa PawnIO al posto del vecchio WinRing0 per accedere all'SMBus.
-2. **Altri software accedevano all'SMBus**: i residui di MSI Center (servizi Mystic Light e MSI Center, driver `NTIOLib`) e di SignalRGB (servizio e `SignalRgbDriver`), rimasti anche dopo la disinstallazione. Due programmi che scrivono insieme sui controller ENE delle RAM possono anche corromperne il firmware.
+**Causes.**
+1. **The PawnIO driver wasn't installed.** On Windows, OpenRGB 1.x uses PawnIO instead of the old WinRing0 to access the SMBus.
+2. **Other software was accessing the SMBus**: leftovers from MSI Center (Mystic Light and MSI Center services, `NTIOLib` drivers) and from SignalRGB (service and `SignalRgbDriver`), still there after uninstalling. Two programs writing to the RAM's ENE controllers at the same time can even corrupt their firmware.
 
-**Soluzione**, da una PowerShell aperta come amministratore:
+**Fix**, from a PowerShell window run as administrator:
 
-1. Installa PawnIO. È firmato e funziona anche con *Integrità della memoria* (HVCI) attiva, che va lasciata accesa:
+1. Install PawnIO. It is signed and works with *Memory Integrity* (HVCI) enabled, which you should leave on:
    ```powershell
    winget install namazso.PawnIO
    ```
-2. Disinstalla MSI Center SDK, se presente:
+2. Uninstall MSI Center SDK, if present:
    ```powershell
    & "C:\Program Files (x86)\MSI\MSI Center\unins000.exe"
    ```
-3. Rimuovi i residui di SignalRGB, se il servizio è ancora presente dopo la disinstallazione:
+3. Remove SignalRGB leftovers, if the service is still there after uninstalling:
    ```powershell
    Stop-Service SignalRgb.Service -Force; sc.exe delete SignalRgb.Service
    ```
    ```powershell
    sc.exe stop SignalRgbDriver; sc.exe delete SignalRgbDriver
    ```
-4. **Riavvia il PC.** In questo modo si scaricano i vecchi driver e il servizio OpenRGB ripete il rilevamento con PawnIO.
-5. Controlla il log:
+4. **Restart the PC.** This unloads the old drivers, and the OpenRGB service runs detection again with PawnIO.
+5. Check the log:
    ```powershell
    Get-ChildItem "C:\Program Files\OpenRGB\service_config\logs" | Sort LastWriteTime | Select -Last 1 | Get-Content | Select-String "PawnIO|I2C interface|DRAM|ENE|T-Force"
    ```
-   Non deve più comparire `Could not open PawnIO`, e le RAM devono risultare registrate.
+   `Could not open PawnIO` should no longer appear, and the RAM should be registered.
 
-Per controllare che i driver siano a posto:
+To check that the drivers are in order:
 
 ```powershell
 Get-CimInstance Win32_SystemDriver | Where-Object Name -match 'PawnIO|NTIOLib|SignalRgb|WinRing' | Select Name, State
 ```
 
-Deve comparire solo `PawnIO`, in stato `Running`. Evita anche di tenere aperti HWiNFO o CPU-Z mentre OpenRGB rileva i dispositivi.
+Only `PawnIO` should be listed, in the `Running` state. Also avoid keeping HWiNFO or CPU-Z open while OpenRGB detects devices.

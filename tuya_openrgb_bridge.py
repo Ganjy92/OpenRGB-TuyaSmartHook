@@ -1,28 +1,28 @@
 """
-Ponte OpenRGB -> dispositivi Tuya.
+OpenRGB -> Tuya devices bridge.
 
-OpenRGB invia i colori come dispositivi E1.31 (sACN) a 127.0.0.1;
-questo script li riceve e li inoltra ai dispositivi in LAN con tinytuya.
+OpenRGB sends colours to E1.31 (sACN) devices at 127.0.0.1;
+this script receives them and forwards them to devices on the LAN via tinytuya.
 
-Ogni dispositivo Tuya ascolta su un suo universo E1.31, definito in
-bridge_devices.json (nella cartella dello script), per esempio:
+Each Tuya device listens on its own E1.31 universe, defined in
+bridge_devices.json (next to this script), for example:
 
     [
         {"name": "Five way ceiling lamp",    "universe": 1},
         {"name": "Battletron Mouse Pad XXL", "universe": 2}
     ]
 
-"name" deve corrispondere al nome in devices.json (creato da 'tinytuya wizard').
-"channel" e' opzionale (default 1).
+"name" must match the name in devices.json (created by 'tinytuya wizard').
+"channel" is optional (default 1).
 
-Per strisce/pad ARGB con DP 61 (paint_colour_data) si possono usare piu' zone:
+ARGB strips/pads with DP 61 (paint_colour_data) can use multiple zones:
     {"name": "...", "universe": 3, "zones": 10, "segments": 20, "reverse": false}
-- "zones": numero di colori (max 10); in OpenRGB il dispositivo E1.31 va
-  impostato con lo stesso numero di LED, tipo Linear.
-- "segments": numero di segmenti del dispositivo (header del DP 61, default 20).
-- "reverse": inverte l'ordine delle zone.
+- "zones": number of colours (max 10); in OpenRGB the E1.31 device must be
+  configured with the same number of LEDs, type Linear.
+- "segments": number of segments of the device (DP 61 header, default 20).
+- "reverse": reverses the zone order.
 
-Requisiti:
+Requirements:
     pip install tinytuya sacn
 """
 
@@ -42,18 +42,18 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 
 
 def parse_args():
-    p = argparse.ArgumentParser(description="Ponte E1.31 (OpenRGB) -> dispositivi Tuya")
-    p.add_argument("--devices", default="devices.json", help="File creato da 'tinytuya wizard'")
+    p = argparse.ArgumentParser(description="E1.31 (OpenRGB) -> Tuya devices bridge")
+    p.add_argument("--devices", default="devices.json", help="File created by 'tinytuya wizard'")
     p.add_argument("--config", default=os.path.join(SCRIPT_DIR, "bridge_devices.json"),
-                   help="Elenco dispositivi/universi da pilotare")
-    p.add_argument("--rate", type=float, default=5.0, help="Aggiornamenti massimi al secondo per dispositivo")
-    p.add_argument("--threshold", type=int, default=3, help="Variazione minima RGB per inviare un aggiornamento")
-    p.add_argument("--off-when-black", action="store_true", help="Spegne i dispositivi quando il colore e' nero")
+                   help="List of devices/universes to drive")
+    p.add_argument("--rate", type=float, default=5.0, help="Maximum updates per second per device")
+    p.add_argument("--threshold", type=int, default=3, help="Minimum RGB change before sending an update")
+    p.add_argument("--off-when-black", action="store_true", help="Turn devices off when the colour is black")
     return p.parse_args()
 
 
 def load_targets(args):
-    """Restituisce [(voce devices.json, voce bridge_devices.json), ...]."""
+    """Return [(devices.json entry, bridge_devices.json entry), ...]."""
     with open(args.devices, encoding="utf-8") as f:
         devices = {d["name"]: d for d in json.load(f)}
 
@@ -61,25 +61,25 @@ def load_targets(args):
         with open(args.config, encoding="utf-8") as f:
             config = json.load(f)
     else:
-        # compatibilita': solo il primo dispositivo, universo 1
+        # fallback: first device only, universe 1
         config = [{"name": next(iter(devices)), "universe": 1}]
 
     targets = []
     for entry in config:
         dev = devices.get(entry["name"])
         if dev is None:
-            print(f"ATTENZIONE: '{entry['name']}' non trovato in {args.devices}, ignorato")
+            print(f"WARNING: '{entry['name']}' not found in {args.devices}, skipped")
             continue
         if not dev.get("ip"):
-            print(f"ATTENZIONE: '{entry['name']}' senza IP (rilancia 'python -m tinytuya scan'), ignorato")
+            print(f"WARNING: '{entry['name']}' has no IP (run 'python -m tinytuya scan'), skipped")
             continue
         targets.append((dev, entry))
     if not targets:
-        raise SystemExit("Nessun dispositivo da pilotare.")
+        raise SystemExit("No devices to drive.")
     return targets
 
 
-MAX_ZONES = 10  # limite verificato sui dispositivi Battletron (11+ colori vengono rifiutati)
+MAX_ZONES = 10  # verified on Battletron devices (11+ colours are rejected)
 
 
 def rgb_to_tuya_hsv(r, g, b):
@@ -98,22 +98,22 @@ class Bridge:
         self.args = args
         universe, channel = self.universe, self.channel
         self.lock = threading.Lock()
-        self.latest = None  # ultimo colore ricevuto da OpenRGB
-        self.sent = None    # ultimo colore inviato al dispositivo
+        self.latest = None  # last colour received from OpenRGB
+        self.sent = None    # last colour sent to the device
         self.is_on = None
 
         self.bulb = tinytuya.BulbDevice(dev["id"], dev["ip"], dev["key"])
         self.bulb.set_version(float(dev.get("version") or 3.3))
-        self.bulb.set_socketPersistent(True)  # evita di riaprire la connessione ad ogni comando
+        self.bulb.set_socketPersistent(True)  # avoid reopening the connection for every command
         self.bulb.set_socketRetryLimit(2)
         try:
             status = self.bulb.status()
         except Exception as e:
             status = e
-        print(f"[{self.name}] {dev['ip']} v{dev.get('version')} -> universo {universe}, canale {channel}, zone {self.zones}")
-        print(f"[{self.name}] stato: {status}")
+        print(f"[{self.name}] {dev['ip']} v{dev.get('version')} -> universe {universe}, channel {channel}, zones {self.zones}")
+        print(f"[{self.name}] status: {status}")
 
-    # chiamato dal thread di ricezione sACN
+    # called from the sACN receiver thread
     def on_dmx(self, data):
         start = self.channel - 1
         end = start + 3 * self.zones
@@ -138,8 +138,8 @@ class Bridge:
                 try:
                     self._apply(rgb)
                     self.sent = rgb
-                except Exception as e:  # il dispositivo puo' disconnettersi: riprova al giro dopo
-                    print(f"[{self.name}] errore invio: {e}")
+                except Exception as e:  # the device may disconnect: retry on the next loop
+                    print(f"[{self.name}] send error: {e}")
             time.sleep(max(0.0, period - (time.monotonic() - t0)))
 
     def _apply(self, rgb):
@@ -156,14 +156,14 @@ class Bridge:
             return
         r, g, b = rgb
         if max(rgb) == 0:
-            r = g = b = 1  # Tuya non accetta V=0 in modalita' colore
-        # set_colour converte in HSV e manda il DP colour_data in modalita' 'colour'
+            r = g = b = 1  # Tuya does not accept V=0 in colour mode
+        # set_colour converts to HSV and sends the colour_data DP in 'colour' mode
         self.bulb.set_colour(r, g, b, nowait=True)
 
     def _apply_zones(self, rgb):
-        # DP 61 paint_colour_data, modalita' "combinazione": un messaggio con
-        # fino a 10 colori HSV, distribuiti a fasce lungo il dispositivo.
-        # Header: versione 0, modo 3 (combinazione), effetto 0, n. segmenti, 0 (uniforme)
+        # DP 61 paint_colour_data, "combination" mode: one message with
+        # up to 10 HSV colours, spread in bands along the device.
+        # Header: version 0, mode 3 (combination), effect 0, segment count, 0 (uniform)
         colours = [rgb_to_tuya_hsv(*rgb[i:i + 3]) for i in range(0, 3 * self.zones, 3)]
         if self.reverse:
             colours.reverse()
@@ -189,7 +189,7 @@ def main():
 
     for b in bridges:
         threading.Thread(target=b.run, name=b.name, daemon=True).start()
-    print("In ascolto E1.31. Ctrl+C per uscire.")
+    print("Listening for E1.31. Ctrl+C to quit.")
 
     try:
         while True:
