@@ -1,0 +1,10 @@
+# File generati da tinytuya: contengono local key e credenziali cloud, non vanno pubblicati
+devices.json
+tinytuya.json
+snapshot.json
+tuya-raw.json
+
+__pycache__/
+*.pyc
+.venv/
+venv/
